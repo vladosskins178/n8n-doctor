@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from .api import Client, PaginationStalled, RunTimeout
 from .limits import DEFAULT as DEFAULT_LIMITS
 from .report import Style, safe_text
-from .rules import SENSITIVE_KEY, SENSITIVE_NAME, display_name, password_named, redact, secret_masker
+from .rules import SENSITIVE_KEY, SENSITIVE_NAME, display_name, mask_entries, password_named, redact, secret_masker
 from .workflow import WorkflowError, from_data, is_workflow
 
 # `Basic <token>`: the token is checked by _mask_basic; scanned by _mask_basic_all, which finds each run of token
@@ -267,10 +267,11 @@ def _mask_xml(m: re.Match[str]) -> str:
 
 def mask_message(message: str) -> str:
     """An error message with credentials removed: the N8D101 patterns (private keys included), sensitive
-    JSON fields and form fields, ``Authorization``/``Cookie`` values, ``Bearer``/``Token``/``Basic`` values
+    JSON fields and form fields, name/value entries named for a secret, ``Authorization``/``Cookie`` values, ``Bearer``/``Token``/``Basic`` values
     (also URL-encoded), API key headers, XML elements named like credentials, URL user info and query strings.
     Every step is linear in the text."""
     text = redact(message)
+    text = mask_entries(text, _sensitive)
     text = _mask_quoted_pairs(text)
     text = _AUTH_FIELD.sub(_mask_auth_field, text)
     text = _XML_FIELD.sub(_mask_xml, text)

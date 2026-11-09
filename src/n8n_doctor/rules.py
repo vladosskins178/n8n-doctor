@@ -12,6 +12,7 @@ import bisect
 import collections
 import functools
 import heapq
+import itertools
 import json
 import math
 import re
@@ -1408,8 +1409,57 @@ def _cookie_secrets(text: str, start: int, mask: bool) -> Iterator[tuple[str, st
 # white space is measured once per token, so this stays linear), other keys between name and value, and quotes of
 # either kind or none around the keys.
 _RAW_WS = r"\s{0,512}"
+# a longer run, measured from its first character only (so linear), reads as one space: any indent (see _raw_entries)
+_RAW_LONG_WS = re.compile(r"(?<!\s)\s{513,}")
 _RAW_NAME_TEXT = r"""(?:"((?:[^"\\]|\\u[0-9a-fA-F]{4}){1,200})"|'([^'\\]{1,200})')"""
 _RAW_VALUE_TEXT = r"""(?:"((?:[^"\\]|\\.){4,1024})"|'((?:[^'\\]|\\.){4,1024})')"""
+
+
+# the "name" and "value" keys of entries (n8n's headers, query and body parameters) with their string, in one pass:
+# each match starts at the key word (found by its first letter), and every repeat is bounded
+_ENTRY_KEY = re.compile(
+    r"""(name(?<![\w$-]name)(?<![\w$-]["']name)|value(?<![\w$-]value)(?<![\w$-]["']value))["']?\s{0,512}:\s{0,512}"""
+    r"""(?:"((?:[^"\\]|\\.){0,1024})"|'((?:[^'\\]|\\.){0,1024})')"""
+)
+_ENTRY_GAP = 4096  # most characters between an entry's name and value (other keys)
+
+
+def mask_entries(text: str, sensitive: Callable[[str], bool] | None = None) -> str:
+    """Mask the value of every name/value entry named for a secret (``{"name": "Authorization", "value": "..."}``, how
+    n8n writes headers), either order, with any indent and other keys between name and value; a message can quote a
+    header the workflow does not hold, a sticky note an example request. ``sensitive`` tells the names (by default the
+    names N8D101 reports). Linear: one pass over the keys, and each gap between two keys is read once."""
+    if "alue" not in text:
+        return text
+    sensitive = sensitive or _entry_secret_name
+    original, text = text, _RAW_LONG_WS.sub(" ", text)  # an indent deeper than the pattern reads
+    masked: list[tuple[int, int]] = []
+    for first, second in itertools.pairwise(_ENTRY_KEY.finditer(text)):
+        if first.group(1) == second.group(1) or second.start() - first.end() > _ENTRY_GAP:
+            continue
+        gap = text[first.end() : second.start()]
+        if "{" in gap or "}" in gap:  # not the same object
+            continue
+        name, value = (first, second) if first.group(1) == "name" else (second, first)
+        found = name.group(2) if name.group(2) is not None else name.group(3)
+        group = 2 if value.group(2) is not None else 3
+        if sensitive(_JSON_ESCAPE.sub(lambda u: chr(int(u.group(1), 16)), found).strip()) and value.group(group).strip() not in ("", "***"):
+            masked.append((value.start(group), value.end(group)))
+    if not masked:
+        return original
+    out: list[str] = []
+    pos = 0
+    for start, end in masked:
+        if start >= pos:
+            out.append(text[pos:start])
+            out.append("***")
+            pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _entry_secret_name(name: str) -> bool:
+    return name.lower() in ("cookie", "set-cookie") or (_secret_name(name) and not _not_secret_header(name))
 
 
 def _raw_key(word: str) -> str:
@@ -1468,8 +1518,9 @@ def _raw_levels(part: str) -> Iterator[tuple[str, bool, bool]]:
 def _raw_entries(text: str, base: int, mask: bool) -> Iterator[tuple[str, str, int]]:
     """What the name/value entries, Cookie keys, short Bearer tokens and sticky notes in ``text`` hold."""
     secretish = _maskable if mask else _looks_secret_value
-    if "alue" in text:
-        for m in _RAW_ENTRY.finditer(text):
+    tokens = _RAW_LONG_WS.sub(" ", text)  # deeper indents than _RAW_WS: offsets shift, and they are approximate anyway
+    if "alue" in tokens:
+        for m in _RAW_ENTRY.finditer(tokens):
             name = _JSON_ESCAPE.sub(
                 lambda u: chr(int(u.group(1), 16)), next(g for g in (m.group(1), m.group(2), m.group(7), m.group(8)) if g is not None)
             ).strip()
@@ -1485,8 +1536,8 @@ def _raw_entries(text: str, base: int, mask: bool) -> Iterator[tuple[str, str, i
             bare = found.strip()[scheme.end() :] if scheme else found
             if _named_literal(name, bare, secretish) and (_secret_name(name) or (_CUSTOM_SECRET_NAME.search(name) and _generated_or_masked(bare, secretish))):
                 yield f'a literal "{name}" value', bare, start
-    if "ookie" in text or "OOKIE" in text:
-        for m in _RAW_COOKIE.finditer(text):
+    if "ookie" in tokens or "OOKIE" in tokens:
+        for m in _RAW_COOKIE.finditer(tokens):
             group = 1 if m.group(1) is not None else 2
             yield from _cookie_secrets(m.group(group), base + m.start(group), mask)
     if "Bearer" in text:

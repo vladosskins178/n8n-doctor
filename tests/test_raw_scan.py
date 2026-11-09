@@ -150,3 +150,76 @@ def test_embedded_as_an_expression(literal: str) -> None:
 def test_an_expression_field_with_no_secret_is_quiet() -> None:
     assert _secrets("={{ $json.workflow }}")[0] == []
     assert _secrets('={{ JSON.stringify({"name": "Authorization", "value": $json.token}) }}')[0] == []
+
+
+@pytest.mark.parametrize("gap", [600, 5000], ids=["600", "5000"])
+def test_whitespace_runs_longer_than_the_pattern_reads(gap: int) -> None:
+    text = _cut(AUTH).replace('"value":', " " * gap + '"value":' + "\n" + " " * gap)
+    with pytest.raises(ValueError):
+        json.loads(text)
+    _assert_found(text)
+
+
+def test_squeezing_long_whitespace_is_linear() -> None:
+    import time
+
+    from n8n_doctor.rules import _RAW_LONG_WS
+
+    started = time.perf_counter()
+    for text in ((" " * 512 + "x") * 20_000, " " * 10_000_000, ("x" + " " * 600) * 15_000):
+        _RAW_LONG_WS.sub(" ", text)
+    assert time.perf_counter() - started < 5
+
+
+def test_explain_masks_entries_n8d101_does_not_report() -> None:
+    note = 'Example:\n{\n        "name": "Authorization",\n                        "value": "Bearer ' + SECRET + '"\n}'
+    flow = from_data(workflow([trigger(), node("Note", "stickyNote", {"content": note})]), "x.json")[0]
+    shown = outline(flow)
+    assert SECRET not in shown and '"value": "***"' in shown
+
+
+ENTRY_MESSAGES = [
+    '{"name": "Authorization", "value": "' + SECRET + '"}',
+    "{\n" + " " * 40 + '"name": "Authorization",\n' + " " * 700 + '"type": "header",\n' + " " * 40 + '"value": "' + SECRET + '"}',
+    '{"value": "' + SECRET + '", "type": "x", "name": "X-Api-Key"}',
+    "{name: 'x-auth-token', value: '" + SECRET + "'}",
+    '{"name": "\\u0041uthorization", "value": "' + SECRET + '"}',
+]
+
+
+@pytest.mark.parametrize("message", ENTRY_MESSAGES)
+def test_execution_messages_mask_entries_named_for_a_secret(message: str) -> None:
+    from n8n_doctor.executions import mask_message
+
+    assert SECRET not in mask_message(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        '{"name": "Content-Type", "value": "application/json"}',
+        '[{"name": "Authorization"}, {"value": "notPaired123"}]',  # two objects
+        '{"myname": "Authorization", "value": "keptValue123"}',
+    ],
+)
+def test_execution_messages_keep_other_entries(message: str) -> None:
+    from n8n_doctor.executions import mask_message
+
+    assert mask_message(message) == message
+
+
+def test_masking_entries_is_linear() -> None:
+    import time
+
+    from n8n_doctor.rules import mask_entries
+
+    texts = [
+        '{"name":"Authorization","a":"b","value":"d",' * 20_000,
+        ('{"name": "Authorization",' + " " * 500) * 2_000 + '"value"',
+        ('"value":"' + "a" * 1100) * 1_000,
+        "name" * 200_000 + "value",
+    ]
+    started = time.perf_counter()
+    for text in texts:
+        mask_entries(text)
+    assert time.perf_counter() - started < 20

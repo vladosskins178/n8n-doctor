@@ -36,7 +36,7 @@ What is redacted, and where:
   50,000), spent level by level in document order, so every command reads the same ones. Text that cannot be read as
   a workflow (cut short, a `{{ }}` breaking the JSON, written in `={{ JSON.stringify(...) }}`, over a limit or past
   the budget, which an `info` finding reports) is scanned as text: its patterns, its Code with the quotes unescaped,
-  its name/value entries (any indent, other keys between name and value, `\u` escapes in names), Cookie keys, short
+  its name/value entries (any indent, however deep: a run of white space longer than 512 characters reads as one space; other keys between name and value, `\u` escapes in names), Cookie keys, short
   Bearer tokens and sticky note labels, at each level of text in text. Text with a duplicate key, where a parser keeps
   the last value only, is read and also scanned. A duplicate key in the file itself is not: only its last value is
   checked.
@@ -47,7 +47,9 @@ What is redacted, and where:
   above: every secret that N8D101 can find in the workflow's parameters (values and
   parameter names) is replaced by `***`, all of them and regardless of `allow` lists,
   inline suppressions or comments in Code nodes, in every spelling a JSON string can give
-  it, plus anything the N8D101 token patterns match elsewhere (pinned data, sticky notes).
+  it, plus anything the N8D101 token patterns match elsewhere (pinned data, sticky notes), and the value of every
+  name/value entry named for a secret in any text shown (`{"name": "Authorization", "value": "***"}`, any indent,
+  either order, other keys between), also where N8D101 reported nothing, such as an example request in a sticky note.
   Private keys (PEM, including encrypted and truncated ones, SSH2 and PuTTY) are masked
   from their header to their END line, also when the key is split over several string
   literals in a Code node (`"-----BEGIN ..." + "MIIE..."`, `[...].join("\n")`), or to the
@@ -55,7 +57,8 @@ What is redacted, and where:
   masked on their own as well. A secret shorter than 8 characters or with little variety
   (`Pa55`, `hunter22`) is masked where it is a whole word, so `Pa55word` in other text is
   left alone; any other secret is masked wherever it occurs.
-- `executions` error messages: the same patterns, sensitive JSON fields (also escaped
+- `executions` error messages: the same patterns, name/value entries named for a secret (as `explain` masks them),
+  sensitive JSON fields (also escaped
   inside another JSON string, with `\u`-escaped keys, or as a Python repr; string, list
   and bare values), form fields (also URL-encoded), `password: value` and
   `password = "value"` pairs, `Authorization` values after any scheme word (`ApiKey`,

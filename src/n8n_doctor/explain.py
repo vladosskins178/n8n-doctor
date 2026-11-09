@@ -11,7 +11,7 @@ from .files import json_copy, json_dumps
 from .limits import MB
 from .model import plural
 from .report import safe_text
-from .rules import _map_strings, shown_value
+from .rules import _map_strings, mask_entries, shown_value
 from .workflow import Edge, Workflow
 
 _UNI = {"tee": "├─ ", "end": "└─ ", "bar": "│  ", "gap": "   ", "down": "↓  ", "arrow": "→", "loop": "↻", "deep": "↳ "}
@@ -62,8 +62,13 @@ def _viewer(wf: Workflow) -> tuple[Workflow, Show, Show]:
     """The workflow and how to show its text: every secret of the workflow masked, also where a name repeats
     one, and a value too long to check for secrets in full replaced as a whole (``mask``, for JSON); control
     characters removed as well (``show``, for the outline and Mermaid). Node summaries, sticky notes and output
-    labels pass the parameter values they quote through ``mask`` before they shorten them."""
-    mask = shown_value(wf)
+    labels pass the parameter values they quote through ``mask`` before they shorten them. The values of name/value
+    entries named for a secret are masked too, also where N8D101 reported nothing (an example request in a note)."""
+    shown = shown_value(wf)
+
+    def mask(value: str) -> str:
+        return mask_entries(shown(value))
+
     return wf, mask, lambda value: safe_text(mask(value))
 
 

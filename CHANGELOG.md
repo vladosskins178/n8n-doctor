@@ -58,7 +58,9 @@ First public release.
 - Secrets are never printed in full. Findings show at most a secret's first four characters and its length; `explain`,
   the `fix` review, `executions` and every error message mask them, including private keys, percent-encoded spellings
   and names that contain a token. Every literal value of a secret-named field is masked, whether reported or not. The
-  `--include-patch` output is an exact copy of the changed values and is not log-safe.
+  `--include-patch` output is an exact copy of the changed values and is not log-safe. `explain` and `executions` also
+  mask the value of every name/value entry named for a secret (`{"name": "Authorization", "value": "..."}`) in the text
+  they show, at any indent, whether reported or not.
 - `lint -o`, `fix --write` and `skill install` replace regular files only and refuse devices, fifos, sockets and folders.
   `lint -o` never replaces what the run reads, and replaces another file only if it is an earlier report, or with `--force`.
 - Every input is checked against resource limits when it is loaded (file size, nesting, nodes, connections, names,
